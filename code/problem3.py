@@ -722,17 +722,20 @@ def _write_figures(analysis: Problem3Analysis, figures_dir: Path) -> dict[str, P
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.patches import Ellipse
+    from output_localization import configure_chinese_matplotlib, translate_label
+
+    configure_chinese_matplotlib()
 
     figures_dir.mkdir(parents=True, exist_ok=True)
     paths: dict[str, Path] = {}
 
     figure, axis = plt.subplots(figsize=(7.0, 4.5))
-    axis.plot(analysis.h0.scan["delta_s"], analysis.h0.scan["profile_loss"], label="H0", lw=1.1)
-    axis.plot(analysis.h1.scan["delta_s"], analysis.h1.scan["profile_loss"], label="H1", lw=1.1)
+    axis.plot(analysis.h0.scan["delta_s"], analysis.h0.scan["profile_loss"], label=translate_label("H0"), lw=1.1)
+    axis.plot(analysis.h1.scan["delta_s"], analysis.h1.scan["profile_loss"], label=translate_label("H1"), lw=1.1)
     axis.axvline(analysis.h0.delta_s, color="#377eb8", ls="--", lw=0.9)
     axis.axvline(analysis.h1.delta_s, color="#e41a1c", ls="--", lw=0.9)
-    axis.set_xlabel("Time offset / s")
-    axis.set_ylabel("Profile loss")
+    axis.set_xlabel(translate_label("Time offset / s"))
+    axis.set_ylabel(translate_label("Profile loss"))
     axis.legend(frameon=False)
     axis.grid(alpha=0.25)
     figure.tight_layout()
@@ -751,10 +754,10 @@ def _write_figures(analysis: Problem3Analysis, figures_dir: Path) -> dict[str, P
     figure, axis = plt.subplots(figsize=(5.8, 5.2))
     axis.scatter(samples[:, 0], samples[:, 1], s=8, alpha=0.35, color="#4c78a8")
     axis.add_patch(Ellipse(center, width, height, angle=angle, fill=False, lw=1.4, color="#e45756"))
-    axis.scatter([0.0], [0.0], marker="x", s=60, color="black", label="Origin")
-    axis.scatter([center[0]], [center[1]], marker="+", s=70, color="#e45756", label="Bootstrap center")
-    axis.set_xlabel("Relative bias X / m")
-    axis.set_ylabel("Relative bias Y / m")
+    axis.scatter([0.0], [0.0], marker="x", s=60, color="black", label=translate_label("Origin"))
+    axis.scatter([center[0]], [center[1]], marker="+", s=70, color="#e45756", label=translate_label("Bootstrap center"))
+    axis.set_xlabel(translate_label("Relative bias X / m"))
+    axis.set_ylabel(translate_label("Relative bias Y / m"))
     axis.set_aspect("equal", adjustable="datalim")
     axis.legend(frameon=False)
     axis.grid(alpha=0.25)
@@ -764,12 +767,12 @@ def _write_figures(analysis: Problem3Analysis, figures_dir: Path) -> dict[str, P
     plt.close(figure)
 
     figure, axis = plt.subplots(figsize=(7.0, 4.2))
-    axis.plot(analysis.drift.cusum["time_s"], analysis.drift.cusum["cusum_x"], label="X")
-    axis.plot(analysis.drift.cusum["time_s"], analysis.drift.cusum["cusum_y"], label="Y")
+    axis.plot(analysis.drift.cusum["time_s"], analysis.drift.cusum["cusum_x"], label=translate_label("X"))
+    axis.plot(analysis.drift.cusum["time_s"], analysis.drift.cusum["cusum_y"], label=translate_label("Y"))
     axis.axhline(2.0, color="black", ls="--", lw=0.8)
     axis.axhline(-2.0, color="black", ls="--", lw=0.8)
-    axis.set_xlabel("Time / s")
-    axis.set_ylabel("Standardized CUSUM")
+    axis.set_xlabel(translate_label("Time / s"))
+    axis.set_ylabel(translate_label("Standardized CUSUM"))
     axis.legend(frameon=False)
     axis.grid(alpha=0.25)
     figure.tight_layout()
@@ -780,8 +783,8 @@ def _write_figures(analysis: Problem3Analysis, figures_dir: Path) -> dict[str, P
     trajectory = analysis.trajectory_total
     figure, axis = plt.subplots(figsize=(7.0, 5.2))
     axis.plot(trajectory["x_m"], trajectory["y_m"], color="#c23b22", lw=1.1)
-    axis.set_xlabel("X / m")
-    axis.set_ylabel("Y / m")
+    axis.set_xlabel(translate_label("X / m"))
+    axis.set_ylabel(translate_label("Y / m"))
     axis.set_aspect("equal", adjustable="datalim")
     axis.grid(alpha=0.25)
     figure.tight_layout()
@@ -797,10 +800,10 @@ def _write_figures(analysis: Problem3Analysis, figures_dir: Path) -> dict[str, P
     total = np.sqrt(
         trajectory["total_position_cov_xx_m2"] + trajectory["total_position_cov_yy_m2"]
     )
-    axis.plot(trajectory["time_s"], conditional, label="Conditional", lw=1.0)
-    axis.plot(trajectory["time_s"], total, label="Total", lw=1.0)
-    axis.set_xlabel("Time / s")
-    axis.set_ylabel("Position uncertainty / m")
+    axis.plot(trajectory["time_s"], conditional, label=translate_label("Conditional"), lw=1.0)
+    axis.plot(trajectory["time_s"], total, label=translate_label("Total"), lw=1.0)
+    axis.set_xlabel(translate_label("Time / s"))
+    axis.set_ylabel(translate_label("Position uncertainty / m"))
     axis.legend(frameon=False)
     axis.grid(alpha=0.25)
     figure.tight_layout()
@@ -831,14 +834,17 @@ def write_problem3_outputs(
         "summary": destination / "problem3_summary.json",
         "run_log": destination / "problem3.log",
     }
-    analysis.trajectory_total.to_csv(paths["trajectory_csv"], index=False, encoding="utf-8-sig")
-    analysis.trajectory_total.to_excel(paths["trajectory_xlsx"], index=False)
-    analysis.bootstrap.samples.to_csv(paths["bootstrap_samples"], index=False, encoding="utf-8-sig")
-    analysis.h0.scan.to_csv(paths["h0_scan"], index=False, encoding="utf-8-sig")
-    analysis.h1.scan.to_csv(paths["h1_scan"], index=False, encoding="utf-8-sig")
-    analysis.h1.residuals.to_csv(paths["h1_residuals"], index=False, encoding="utf-8-sig")
-    analysis.drift.block_summary.to_csv(paths["drift_blocks"], index=False, encoding="utf-8-sig")
-    analysis.fusion.innovations.to_csv(paths["innovations"], index=False, encoding="utf-8-sig")
+    from output_localization import localize_table
+
+    trajectory_cn = localize_table(analysis.trajectory_total)
+    trajectory_cn.to_csv(paths["trajectory_csv"], index=False, encoding="utf-8-sig")
+    trajectory_cn.to_excel(paths["trajectory_xlsx"], index=False)
+    localize_table(analysis.bootstrap.samples).to_csv(paths["bootstrap_samples"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.h0.scan).to_csv(paths["h0_scan"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.h1.scan).to_csv(paths["h1_scan"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.h1.residuals).to_csv(paths["h1_residuals"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.drift.block_summary).to_csv(paths["drift_blocks"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.fusion.innovations).to_csv(paths["innovations"], index=False, encoding="utf-8-sig")
     summary = {
         "selected_model": analysis.selected_model,
         "sign_convention": analysis.metrics["sign_convention"],

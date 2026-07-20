@@ -644,11 +644,14 @@ def analyze_problem1(
 
 
 def _write_problem1_figures(analysis: Problem1Analysis, figures_dir: Path) -> dict[str, Path]:
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
     import matplotlib.pyplot as plt
+    from output_localization import configure_chinese_matplotlib
 
     figures_dir.mkdir(parents=True, exist_ok=True)
-    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
-    plt.rcParams["axes.unicode_minus"] = False
+    configure_chinese_matplotlib()
     paths: dict[str, Path] = {}
 
     scan = analysis.alignment.scan
@@ -665,9 +668,9 @@ def _write_problem1_figures(analysis: Problem1Analysis, figures_dir: Path) -> di
         color="#DC2626",
         linestyle="--",
         linewidth=1.2,
-        label=f"最优偏差 {analysis.alignment.delta_s:.4f} s",
+        label=f"最优偏差 {analysis.alignment.delta_s:.4f} 秒",
     )
-    axis.set_xlabel("方式2相对方式1的时间偏差 / s")
+    axis.set_xlabel("方式2相对方式1的时间偏差/秒")
     axis.set_ylabel("无量纲双向位置损失")
     axis.grid(alpha=0.25)
     axis.legend(frameon=False)
@@ -689,8 +692,8 @@ def _write_problem1_figures(analysis: Problem1Analysis, figures_dir: Path) -> di
                 linewidth=1.2,
                 label=zone,
             )
-    axis.set_xlabel("X坐标 / m")
-    axis.set_ylabel("Y坐标 / m")
+    axis.set_xlabel("横坐标/米")
+    axis.set_ylabel("纵坐标/米")
     axis.set_aspect("equal", adjustable="datalim")
     axis.grid(alpha=0.25)
     axis.legend(frameon=False)
@@ -735,13 +738,16 @@ def write_problem1_outputs(
         json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
-    analysis.alignment.scan.to_csv(paths["scan"], index=False, encoding="utf-8-sig")
-    analysis.alignment.candidates.to_csv(paths["candidates"], index=False, encoding="utf-8-sig")
-    analysis.sensitivity.to_csv(paths["sensitivity"], index=False, encoding="utf-8-sig")
-    analysis.segment_stability.to_csv(paths["segments"], index=False, encoding="utf-8-sig")
-    analysis.residuals.to_csv(paths["residuals"], index=False, encoding="utf-8-sig")
-    analysis.trajectory_10hz.to_csv(paths["trajectory_csv"], index=False, encoding="utf-8-sig")
-    analysis.trajectory_10hz.to_excel(paths["trajectory_xlsx"], index=False)
+    from output_localization import localize_table
+
+    localize_table(analysis.alignment.scan).to_csv(paths["scan"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.alignment.candidates).to_csv(paths["candidates"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.sensitivity).to_csv(paths["sensitivity"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.segment_stability).to_csv(paths["segments"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.residuals).to_csv(paths["residuals"], index=False, encoding="utf-8-sig")
+    trajectory_cn = localize_table(analysis.trajectory_10hz)
+    trajectory_cn.to_csv(paths["trajectory_csv"], index=False, encoding="utf-8-sig")
+    trajectory_cn.to_excel(paths["trajectory_xlsx"], index=False)
     log_lines = [
         f"生成时间: {summary['generated_at']}",
         f"Python: {sys.version.split()[0]}",

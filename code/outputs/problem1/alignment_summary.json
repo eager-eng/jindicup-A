@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-07-20T13:06:42+08:00",
-  "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+  "generated_at": "2026-07-20T23:14:28+08:00",
+  "python": "3.12.13 (main, Mar  3 2026, 15:01:35) [MSC v.1944 64 bit (AMD64)]",
   "platform": "Windows-11-10.0.26200-SP0",
   "model": "双向PCHIP位置对齐与统一节点10Hz重建",
   "delta_definition": "delta=t2-t1；方式2校正时间=t2-delta",

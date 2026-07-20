@@ -803,6 +803,9 @@ def _write_figures(analysis: Problem2Analysis, figures_dir: Path) -> dict[str, P
 
     matplotlib.use("Agg", force=True)
     import matplotlib.pyplot as plt
+    from output_localization import configure_chinese_matplotlib, translate_label
+
+    configure_chinese_matplotlib()
 
     figures_dir.mkdir(parents=True, exist_ok=True)
     paths: dict[str, Path] = {}
@@ -814,8 +817,8 @@ def _write_figures(analysis: Problem2Analysis, figures_dir: Path) -> dict[str, P
         linewidth=1.1,
     )
     axis.axvline(analysis.alignment.delta_s, color="#c23b22", linestyle="--", linewidth=1.0)
-    axis.set_xlabel("Time offset δ / s")
-    axis.set_ylabel("Robust profile loss")
+    axis.set_xlabel(translate_label("Time offset δ / s"))
+    axis.set_ylabel(translate_label("Robust profile loss"))
     axis.grid(alpha=0.25)
     figure.tight_layout()
     paths["profile_figure"] = figures_dir / "problem2_profile_objective.pdf"
@@ -825,8 +828,8 @@ def _write_figures(analysis: Problem2Analysis, figures_dir: Path) -> dict[str, P
     trajectory = analysis.fusion.trajectory_10hz
     figure, axis = plt.subplots(figsize=(7.0, 5.0))
     axis.plot(trajectory["x_m"], trajectory["y_m"], color="#c23b22", linewidth=1.2)
-    axis.set_xlabel("X / m")
-    axis.set_ylabel("Y / m")
+    axis.set_xlabel(translate_label("X / m"))
+    axis.set_ylabel(translate_label("Y / m"))
     axis.set_aspect("equal", adjustable="datalim")
     axis.grid(alpha=0.25)
     figure.tight_layout()
@@ -857,12 +860,15 @@ def write_problem2_outputs(
         "summary": destination / "problem2_summary.json",
         "run_log": destination / "problem2.log",
     }
-    analysis.fusion.trajectory_10hz.to_csv(paths["trajectory_csv"], index=False, encoding="utf-8-sig")
-    analysis.fusion.trajectory_10hz.to_excel(paths["trajectory_xlsx"], index=False)
-    analysis.alignment.scan.to_csv(paths["profile_scan"], index=False, encoding="utf-8-sig")
-    analysis.alignment.candidates.to_csv(paths["profile_candidates"], index=False, encoding="utf-8-sig")
-    analysis.alignment.residuals.to_csv(paths["alignment_residuals"], index=False, encoding="utf-8-sig")
-    analysis.fusion.innovations.to_csv(paths["innovations"], index=False, encoding="utf-8-sig")
+    from output_localization import localize_table
+
+    trajectory_cn = localize_table(analysis.fusion.trajectory_10hz)
+    trajectory_cn.to_csv(paths["trajectory_csv"], index=False, encoding="utf-8-sig")
+    trajectory_cn.to_excel(paths["trajectory_xlsx"], index=False)
+    localize_table(analysis.alignment.scan).to_csv(paths["profile_scan"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.alignment.candidates).to_csv(paths["profile_candidates"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.alignment.residuals).to_csv(paths["alignment_residuals"], index=False, encoding="utf-8-sig")
+    localize_table(analysis.fusion.innovations).to_csv(paths["innovations"], index=False, encoding="utf-8-sig")
     summary = {
         "sign_convention": "delta=t2-t1; tau2=t2-delta; corrected_position2=z2-bias",
         "metrics": analysis.metrics,
