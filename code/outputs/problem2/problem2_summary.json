@@ -1,0 +1,52 @@
+{
+  "sign_convention": "delta=t2-t1; tau2=t2-delta; corrected_position2=z2-bias",
+  "metrics": {
+    "delta_2_minus_1_s": 50.472956739314824,
+    "delta_1_minus_2_s": -50.472956739314824,
+    "bias_2_minus_1_x_m": 3.496827929989678,
+    "bias_2_minus_1_y_m": -1.8427052559390618,
+    "bias_norm_m": 3.952640665709614,
+    "profile_loss": 0.8626129708068382,
+    "overlap_ratio": 0.9201760009860817,
+    "alignment_rmse_m": 0.6331959532423109,
+    "downweighted_fraction": 0.008695652173913044,
+    "process_intensity_q": 1.1884501800417996e-07,
+    "trajectory_rows": 8493,
+    "source_zone_counts": {
+      "dual_source_fusion": 6899,
+      "source_2_only": 995,
+      "source_1_only": 599
+    },
+    "min_filtered_covariance_eigenvalue": 5.429041717361761e-07,
+    "min_smoothed_covariance_eigenvalue": 2.7464721508076856e-07
+  },
+  "feasible_interval_s": [
+    -39.628999999999905,
+    299.92099999999994
+  ],
+  "robust_scale_m": [
+    0.5309942935038876,
+    0.44531998060868716
+  ],
+  "measurement_covariance1": [
+    [
+      0.6687900833036057,
+      0.0
+    ],
+    [
+      0.0,
+      0.7056073002889591
+    ]
+  ],
+  "measurement_covariance2": [
+    [
+      0.6664348200066993,
+      0.0
+    ],
+    [
+      0.0,
+      0.798427373135996
+    ]
+  ],
+  "posterior_covariance_scope": "conditional_on_estimated_delta_bias_q_R1_R2"
+}
