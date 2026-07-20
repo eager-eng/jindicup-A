@@ -1,0 +1,12 @@
+生成时间: 2026-07-20T01:52:20+08:00
+Python: 3.14.3
+平台: Windows-11-10.0.26200-SP0
+
+[PASS] 附件1.xlsx / 方式1(4Hz) (trajectory)
+[PASS] 附件1.xlsx / 方式2(5Hz) (trajectory)
+[PASS] 附件2.xlsx / 方式1(4Hz) (trajectory)
+[PASS] 附件2.xlsx / 方式2(5Hz) (trajectory)
+[PASS] 附件3.xlsx / 方式1(4Hz) (trajectory)
+[PASS] 附件3.xlsx / 方式2(5Hz) (trajectory)
+[PASS] 附件4.xlsx / 射击目标 (target)
+[PASS] 附件4.xlsx / 拍照目标 (target)
