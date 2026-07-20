@@ -239,3 +239,96 @@ python code/problem2.py
 ```
 
 程序默认读取`source/`中的附件2，结果写入`code/outputs/problem2/`，PDF图表写入`figures/problem2/`。在不同Python环境中运行时，全域扫描和过程噪声标定可能需要几十秒；程序计算期间不应手动中断。
+
+## 问题三结果
+
+问题三继续选取定位方式1作为相对时空参考系。正式程序没有将问题二的空间偏差结论直接迁移到附件3，而是在附件3上分别独立优化无空间偏差假设 (H_0) 与固定空间偏差假设 (H_1)，再利用原生异步时刻残差的移动块 Bootstrap 构造二维联合置信域。符号约定仍为
+
+\[
+\delta=t^{(2)}-t^{(1)},\qquad
+\tau^{(2)}=t^{(2)}-\delta,\qquad
+\mathbf z_c^{(2)}=\mathbf z^{(2)}-\mathbf b.
+\]
+
+### 竞争模型估计与诊断结论
+
+| 模型 | 时间偏差/s | X相对偏差/m | Y相对偏差/m | 目标函数值 |
+| --- | ---: | ---: | ---: | ---: |
+| 平方损失基准 | -367.914976 | -0.082817 | -0.204205 | 1.931377 |
+| (H_0:\mathbf b=\mathbf0) | **-367.886868** | 0 | 0 | 1.284192 |
+| (H_1:\mathbf b=\mathrm{const}\ne\mathbf0) | -367.888830 | -0.093316 | -0.197924 | 1.271688 |
+
+H1的剖面损失虽略小于H0，但这只是增加两个空间偏差参数后的样本内改善，不能单独作为存在系统偏差的证据。100次确定性种子的移动块 Bootstrap 全部成功，其中方式1和方式2的自动块长分别为11和10个原始采样点。Bootstrap偏差中心为
+
+\[
+\overline{\mathbf b}^{*}
+=
+\begin{bmatrix}
+-0.107193\\
+-0.217959
+\end{bmatrix}\ \mathrm m,
+\]
+
+经验马氏置信域的95%阈值为5.868739，原点马氏距离平方仅为1.026529，因此原点位于95%二维联合置信域内。两轴边际Bootstrap区间为：
+
+| 参数 | 2.5% | 中位数 | 97.5% |
+| --- | ---: | ---: | ---: |
+| (b_x)/m | -0.471350 | -0.104099 | 0.291158 |
+| (b_y)/m | -0.735299 | -0.243779 | 0.322882 |
+| (\delta_{H_0})/s | -368.044167 | -367.892962 | -367.757918 |
+| (\delta_{H_1})/s | -368.048289 | -367.894946 | -367.756137 |
+
+由此不能拒绝 (H_0)。按照预先规定的简约原则，附件3最终采用“无显著相对空间系统偏差”模型，只校正方式2的时间轴：
+
+\[
+\boxed{\widehat\delta=-367.8868675362\ \mathrm s},\qquad
+\boxed{\widehat{\mathbf b}=\mathbf0}.
+\]
+
+负号表示同一物理状态在方式2中的时间戳比方式1早约367.887 s；校正公式仍统一写成 (\tau_j^{(2)}=t_j^{(2)}-\widehat\delta)，即本数据上等价于给方式2时间戳增加367.886868 s。
+
+在H1残差上进行的后续稳定性筛查得到最大标准化CUSUM为3.812636，提示“若强行接受固定偏差模型，则还需进一步检查偏差稳定性”。但由于联合置信域在上一层已经保留H0，H2慢变漂移分支不被触发，避免了在无显著空间偏差证据时继续增加漂移状态。
+
+### 10 Hz融合轨迹与总协方差
+
+按H0路由完成时间校正后，程序对两路原始异步观测执行白Jerk状态模型的KF-RTS平滑，过程噪声强度标定为0.0555720。输出3691个10 Hz状态点，时间范围为445.016868–814.016868 s，相邻步长在 (1.37\times10^{-13}\) s误差内恒为0.1 s；所有数值均为有限值。
+
+| 来源区域 | 点数 |
+| --- | ---: |
+| 方式1单源 | 450 |
+| 双源融合 | 3000 |
+| 方式2单源 | 241 |
+| 合计 | 3691 |
+
+问题三没有停留在“给定辨识参数”的条件协方差。程序从100次参数Bootstrap中选取20次重新运行融合器，并按全概率协方差公式
+
+\[
+\mathbf P_{k,\mathrm{total}}
+=\frac1B\sum_{r=1}^{B}\mathbf P_k^{s*(r)}
++\operatorname{Cov}_{*}(\widehat{\mathbf x}_k^{s*})
+\]
+
+叠加滤波状态误差与参数辨识传播误差。边界位置因部分Bootstrap轨迹覆盖范围不同，有效重复数为8–20；相应标签已逐点写入结果。二维总位置协方差最小特征值为0.230134，大于零。位置联合标准差的时间中位数由条件值0.694388 m增至总值0.719538 m，说明参数不确定性已被实际计入，而不是只在文字中声明。
+
+### 问题三结果文件与图表
+
+- `code/outputs/problem3/problem3_summary.json`：H0/H1估计、Bootstrap联合判别、漂移筛查及融合指标；
+- `code/outputs/problem3/bootstrap_alignment_samples.csv`：100次时差与空间偏差重估样本；
+- `code/outputs/problem3/h0_profile_scan.csv`、`h1_profile_scan.csv`：完整可行域竞争模型扫描；
+- `code/outputs/problem3/h1_alignment_residuals.csv`、`bias_drift_blocks.csv`：鲁棒残差与偏差稳定性诊断；
+- `code/outputs/problem3/trajectory_10hz_total_covariance.csv`与`.xlsx`：10 Hz状态、条件协方差、总协方差和有效Bootstrap数；
+- `figures/problem3/problem3_competing_profiles.pdf`：H0/H1剖面损失对比；
+- `figures/problem3/problem3_bias_confidence_region.pdf`：二维Bootstrap经验置信椭圆；
+- `figures/problem3/problem3_bias_stability.pdf`：校正残差CUSUM诊断；
+- `figures/problem3/problem3_10hz_trajectory.pdf`：10 Hz融合轨迹；
+- `figures/problem3/problem3_uncertainty.pdf`：条件与总位置不确定性对比。
+
+### 问题三复现方式
+
+在项目根目录执行：
+
+```powershell
+python code/problem3.py --bootstrap-samples 100 --fusion-bootstrap-samples 20 --seed 20260720
+```
+
+本次100次MBB属于已成功复现的前导计算，用于程序验收和初步结论。正式论文定稿前建议将`--bootstrap-samples`提高至500–1000，并同步提高`--fusion-bootstrap-samples`，复核原点包含关系与总协方差稳定性；不应仅为节省运行时间而人为增大块长。

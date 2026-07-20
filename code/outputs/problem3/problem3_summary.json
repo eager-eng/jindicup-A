@@ -1,0 +1,92 @@
+{
+  "selected_model": "H0",
+  "sign_convention": "delta=t2-t1; tau2=t2-delta; corrected_position2=z2-b",
+  "baseline": {
+    "delta_s": -367.9149764762383,
+    "bias_m": [
+      -0.08281688690021656,
+      -0.2042048651209013
+    ],
+    "loss": 1.9313767451997093
+  },
+  "H0": {
+    "delta_s": -367.8868675361637,
+    "bias_m": [
+      0.0,
+      0.0
+    ],
+    "loss": 1.2841917303283696
+  },
+  "H1": {
+    "delta_s": -367.888830367856,
+    "bias_m": [
+      -0.09331561458921844,
+      -0.19792419624784763
+    ],
+    "loss": 1.2716882405092667
+  },
+  "bootstrap": {
+    "valid_samples": 100,
+    "block_length1": 11,
+    "block_length2": 10,
+    "bias_center_m": [
+      -0.10719318777366793,
+      -0.21795896177939997
+    ],
+    "bias_covariance_m2": [
+      [
+        0.03788269405754695,
+        -0.008843676655258153
+      ],
+      [
+        -0.008843676655258153,
+        0.08370119452170298
+      ]
+    ],
+    "threshold": 5.86873879578872,
+    "origin_distance2": 1.026529013334628,
+    "origin_in_region": true
+  },
+  "drift": {
+    "max_standardized_cusum": 3.8126359241425445,
+    "constant_bias_supported": false
+  },
+  "measurement_covariance1": [
+    [
+      16.67290182267868,
+      0.0
+    ],
+    [
+      0.0,
+      18.800949953799876
+    ]
+  ],
+  "measurement_covariance2": [
+    [
+      7.871884432106859,
+      0.0
+    ],
+    [
+      0.0,
+      8.74330319610383
+    ]
+  ],
+  "process_intensity": 0.05557200699370891,
+  "metrics": {
+    "selected_model": "H0",
+    "h2_drift_candidate": false,
+    "sign_convention": "delta=t2-t1; tau2=t2-delta; corrected_position2=z2-b",
+    "bootstrap_requested": 100,
+    "bootstrap_valid": 100,
+    "fusion_bootstrap_used_max": 20,
+    "alignment_rmse_m": 1.9673898227716051,
+    "huber_downweight_fraction": 0.1111111111111111,
+    "source_zone_counts": {
+      "dual_source_fusion": 3000,
+      "source_1_only": 450,
+      "source_2_only": 241
+    },
+    "conditional_covariance_scope": "conditional_on_selected_delta_bias_q_R1_R2",
+    "total_covariance_scope": "mean_conditional_plus_bootstrap_between_estimate_covariance"
+  }
+}
