@@ -80,6 +80,11 @@ class Problem3Analysis:
     selected_model: str
     fusion: FusionResult
     trajectory_total: pd.DataFrame
+    bootstrap_state_times_s: np.ndarray
+    bootstrap_state_scenarios: np.ndarray
+    bootstrap_state_position_covariances: np.ndarray
+    oob_state_scenarios: np.ndarray
+    oob_state_position_covariances: np.ndarray
     measurement_covariance1: np.ndarray
     measurement_covariance2: np.ndarray
     metrics: dict[str, Any]
@@ -394,8 +399,14 @@ def bootstrap_alignment(
     rng = np.random.default_rng(seed)
     rows: list[dict[str, Any]] = []
     for replicate in range(samples):
-        p1_star = fitted1 + moving_block_resample(residual1, block_length=length1, rng=rng)
-        p2_star = fitted2 + moving_block_resample(residual2, block_length=length2, rng=rng)
+        resample_seed = int(rng.integers(0, np.iinfo(np.int64).max, endpoint=False))
+        replicate_rng = np.random.default_rng(resample_seed)
+        p1_star = fitted1 + moving_block_resample(
+            residual1, block_length=length1, rng=replicate_rng
+        )
+        p2_star = fitted2 + moving_block_resample(
+            residual2, block_length=length2, rng=replicate_rng
+        )
         try:
             h0_star = fit_alignment_model(
                 t1,
@@ -426,6 +437,7 @@ def bootstrap_alignment(
         rows.append(
             {
                 "replicate": replicate,
+                "resample_seed": resample_seed,
                 "delta_h0_s": h0_star.delta_s,
                 "delta_h1_s": h1_star.delta_s,
                 "bias_x_m": h1_star.bias_m[0],
@@ -518,7 +530,7 @@ def _total_covariance_trajectory(
     r2: np.ndarray,
     *,
     fusion_samples: int,
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
     result = base.trajectory_10hz.copy()
     result = result.rename(
         columns={
@@ -530,18 +542,27 @@ def _total_covariance_trajectory(
         }
     )
     times = result["time_s"].to_numpy(dtype=np.float64)
+    fitted1, residual1 = native_smoothing_residuals(t1, p1)
+    fitted2, residual2 = native_smoothing_residuals(t2, p2)
     state_samples: list[np.ndarray] = []
     covariance_samples: list[np.ndarray] = []
     subset = bootstrap.samples.head(max(0, fusion_samples))
     for row in subset.itertuples(index=False):
+        replicate_rng = np.random.default_rng(int(row.resample_seed))
+        p1_star = fitted1 + moving_block_resample(
+            residual1, block_length=bootstrap.block_length1, rng=replicate_rng
+        )
+        p2_star = fitted2 + moving_block_resample(
+            residual2, block_length=bootstrap.block_length2, rng=replicate_rng
+        )
         delta = float(row.delta_h0_s if selected_model == "H0" else row.delta_h1_s)
         bias = np.zeros(2) if selected_model == "H0" else np.array([row.bias_x_m, row.bias_y_m])
         try:
             sample_fusion = fuse_asynchronous_trajectory(
                 t1,
-                p1,
+                p1_star,
                 t2 - delta,
-                p2 - bias,
+                p2_star - bias,
                 measurement_covariance1=r1,
                 measurement_covariance2=r2,
                 process_intensity=base.process_intensity,
@@ -550,9 +571,13 @@ def _total_covariance_trajectory(
             continue
         sample_frame = sample_fusion.trajectory_10hz
         valid = (times >= sample_frame["time_s"].iloc[0]) & (times <= sample_frame["time_s"].iloc[-1])
-        states = np.full((len(times), 2), np.nan)
+        states = np.full((len(times), 6), np.nan)
         covariances = np.full((len(times), 3), np.nan)
-        states[valid] = _interpolate_columns(sample_frame, times[valid], ["x_m", "y_m"])
+        states[valid] = _interpolate_columns(
+            sample_frame,
+            times[valid],
+            ["x_m", "y_m", "vx_mps", "vy_mps", "ax_mps2", "ay_mps2"],
+        )
         covariances[valid] = _interpolate_columns(
             sample_frame,
             times[valid],
@@ -560,6 +585,21 @@ def _total_covariance_trajectory(
         )
         state_samples.append(states)
         covariance_samples.append(covariances)
+
+    if state_samples:
+        state_cube = np.asarray(state_samples, dtype=np.float64)
+        covariance_cube = np.asarray(covariance_samples, dtype=np.float64)
+        # 不对任何 Bootstrap 场景做时域外推。不同重采样得到的时间偏差会令
+        # 统一时间轴两端相差少量节点，因此只保留所有场景共同有定义的严格交集。
+        common_valid = np.all(np.isfinite(state_cube), axis=(0, 2)) & np.all(
+            np.isfinite(covariance_cube), axis=(0, 2)
+        )
+        if not np.any(common_valid):
+            raise RuntimeError("Bootstrap 状态场景不存在共同的有限时间区间")
+        result = result.loc[common_valid].reset_index(drop=True)
+        times = times[common_valid]
+        state_cube = state_cube[:, common_valid, :]
+        covariance_cube = covariance_cube[:, common_valid, :]
 
     conditional = result[
         [
@@ -571,15 +611,13 @@ def _total_covariance_trajectory(
     total = conditional.copy()
     effective = np.zeros(len(times), dtype=int)
     if state_samples:
-        state_cube = np.asarray(state_samples)
-        covariance_cube = np.asarray(covariance_samples)
         for index in range(len(times)):
             valid = np.isfinite(state_cube[:, index, 0])
             effective[index] = int(np.sum(valid))
             if effective[index] < 2:
                 continue
             within = np.nanmean(covariance_cube[valid, index], axis=0)
-            between = np.cov(state_cube[valid, index].T, ddof=1)
+            between = np.cov(state_cube[valid, index, :2].T, ddof=1)
             total[index] = [
                 within[0] + between[0, 0],
                 within[1] + between[0, 1],
@@ -591,7 +629,19 @@ def _total_covariance_trajectory(
     result["total_position_std_x_m"] = np.sqrt(result["total_position_cov_xx_m2"])
     result["total_position_std_y_m"] = np.sqrt(result["total_position_cov_yy_m2"])
     result["parameter_bootstrap_effective_n"] = effective
-    return result
+    if not state_samples:
+        return (
+            result,
+            times,
+            np.empty((0, len(times), 6), dtype=np.float32),
+            np.empty((0, len(times), 3), dtype=np.float32),
+        )
+    return (
+        result,
+        times,
+        np.asarray(state_cube, dtype=np.float32),
+        np.asarray(covariance_cube, dtype=np.float32),
+    )
 
 
 def analyze_problem3(
@@ -604,9 +654,10 @@ def analyze_problem3(
     coarse_step_s: float = 0.1,
     delta_bounds_s: tuple[float, float] | None = None,
     huber_c: float = 2.45,
-    bootstrap_samples: int = 100,
+    bootstrap_samples: int = 1000,
     bootstrap_coarse_step_s: float = 0.5,
-    fusion_bootstrap_samples: int = 20,
+    fusion_bootstrap_samples: int | None = None,
+    oob_samples: int = 0,
     block_length1: int | None = None,
     block_length2: int | None = None,
     seed: int = 20260720,
@@ -637,6 +688,26 @@ def analyze_problem3(
         coarse_step_s=bootstrap_coarse_step_s,
         huber_c=huber_c,
     )
+    if oob_samples < 0:
+        raise ValueError("袋外Bootstrap次数不能为负数")
+    oob_bootstrap = (
+        bootstrap_alignment(
+            time1,
+            position1,
+            time2,
+            position2,
+            h1,
+            samples=oob_samples,
+            seed=seed + 1_000_003,
+            block_length1=block_length1,
+            block_length2=block_length2,
+            overlap_ratio=overlap_ratio,
+            coarse_step_s=bootstrap_coarse_step_s,
+            huber_c=huber_c,
+        )
+        if oob_samples > 0
+        else None
+    )
     drift = diagnose_constant_bias(h1.residuals)
     selected_model = "H0" if bootstrap.origin_in_region else "H1"
     h2_triggered = selected_model == "H1" and not drift.constant_bias_supported
@@ -665,7 +736,10 @@ def analyze_problem3(
         measurement_covariance2=r2,
         process_intensity=q,
     )
-    total = _total_covariance_trajectory(
+    scenario_limit = len(bootstrap.samples) if fusion_bootstrap_samples is None else min(
+        fusion_bootstrap_samples, len(bootstrap.samples)
+    )
+    total, scenario_times, state_scenarios, state_covariances = _total_covariance_trajectory(
         fusion,
         bootstrap,
         selected_model,
@@ -675,8 +749,38 @@ def analyze_problem3(
         position2,
         r1,
         r2,
-        fusion_samples=min(fusion_bootstrap_samples, len(bootstrap.samples)),
+        fusion_samples=scenario_limit,
     )
+    if oob_bootstrap is not None:
+        _, oob_times, oob_state_scenarios, oob_state_covariances = _total_covariance_trajectory(
+            fusion,
+            oob_bootstrap,
+            selected_model,
+            time1,
+            position1,
+            time2,
+            position2,
+            r1,
+            r2,
+            fusion_samples=len(oob_bootstrap.samples),
+        )
+        if not np.array_equal(scenario_times, oob_times):
+            # 主样本与独立袋外样本的极端时间偏差可能令严格共同区间相差
+            # 一两个 10 Hz 节点；再次取二者交集，仍坚持不做任何时域外推。
+            common_times = np.intersect1d(scenario_times, oob_times)
+            if common_times.size == 0:
+                raise RuntimeError("Bootstrap主场景与袋外场景不存在共同时间区间")
+            primary_indices = np.searchsorted(scenario_times, common_times)
+            oob_indices = np.searchsorted(oob_times, common_times)
+            total = total.iloc[primary_indices].reset_index(drop=True)
+            state_scenarios = state_scenarios[:, primary_indices, :]
+            state_covariances = state_covariances[:, primary_indices, :]
+            oob_state_scenarios = oob_state_scenarios[:, oob_indices, :]
+            oob_state_covariances = oob_state_covariances[:, oob_indices, :]
+            scenario_times = common_times
+    else:
+        oob_state_scenarios = np.empty((0, len(scenario_times), 6), dtype=np.float32)
+        oob_state_covariances = np.empty((0, len(scenario_times), 3), dtype=np.float32)
     h1_residual = h1.residuals[["centered_dx_m", "centered_dy_m"]].to_numpy()
     metrics: dict[str, Any] = {
         "selected_model": selected_model,
@@ -684,10 +788,25 @@ def analyze_problem3(
         "sign_convention": "delta=t2-t1; tau2=t2-delta; corrected_position2=z2-b",
         "bootstrap_requested": bootstrap_samples,
         "bootstrap_valid": len(bootstrap.samples),
-        "fusion_bootstrap_used_max": fusion_bootstrap_samples,
+        "fusion_bootstrap_used": len(state_scenarios),
+        "oob_bootstrap_requested": oob_samples,
+        "oob_bootstrap_valid": len(oob_state_scenarios),
         "alignment_rmse_m": float(np.sqrt(np.mean(np.sum(h1_residual**2, axis=1)))),
         "huber_downweight_fraction": float(np.mean(h1.residuals["robust_weight"] < 0.999999)),
-        "source_zone_counts": fusion.trajectory_10hz["source_zone"].value_counts().to_dict(),
+        # The total-covariance trajectory is restricted to the common finite
+        # support of every primary and OOB bootstrap scenario.  Report the
+        # source counts on that delivered time axis, not on the slightly wider
+        # conditional KF-RTS trajectory.
+        "source_zone_counts": total["source_zone"].value_counts().to_dict(),
+        "trajectory_10hz_points": int(len(total)),
+        "trajectory_start_s": float(total["time_s"].iloc[0]),
+        "trajectory_end_s": float(total["time_s"].iloc[-1]),
+        "state_scenarios_all_finite": bool(
+            np.isfinite(state_scenarios).all()
+            and np.isfinite(state_covariances).all()
+            and np.isfinite(oob_state_scenarios).all()
+            and np.isfinite(oob_state_covariances).all()
+        ),
         "conditional_covariance_scope": "conditional_on_selected_delta_bias_q_R1_R2",
         "total_covariance_scope": "mean_conditional_plus_bootstrap_between_estimate_covariance",
     }
@@ -700,6 +819,11 @@ def analyze_problem3(
         selected_model=selected_model,
         fusion=fusion,
         trajectory_total=total,
+        bootstrap_state_times_s=scenario_times,
+        bootstrap_state_scenarios=state_scenarios,
+        bootstrap_state_position_covariances=state_covariances,
+        oob_state_scenarios=oob_state_scenarios,
+        oob_state_position_covariances=oob_state_covariances,
         measurement_covariance1=r1,
         measurement_covariance2=r2,
         metrics=metrics,
@@ -833,6 +957,8 @@ def write_problem3_outputs(
         "innovations": destination / "innovations.csv",
         "summary": destination / "problem3_summary.json",
         "run_log": destination / "problem3.log",
+        "bootstrap_state_scenarios": destination / "bootstrap_state_scenarios.npz",
+        "oob_state_scenarios": destination / "bootstrap_state_scenarios_oob.npz",
     }
     from output_localization import localize_table
 
@@ -845,6 +971,18 @@ def write_problem3_outputs(
     localize_table(analysis.h1.residuals).to_csv(paths["h1_residuals"], index=False, encoding="utf-8-sig")
     localize_table(analysis.drift.block_summary).to_csv(paths["drift_blocks"], index=False, encoding="utf-8-sig")
     localize_table(analysis.fusion.innovations).to_csv(paths["innovations"], index=False, encoding="utf-8-sig")
+    np.savez_compressed(
+        paths["bootstrap_state_scenarios"],
+        time_s=analysis.bootstrap_state_times_s,
+        states=analysis.bootstrap_state_scenarios,
+        position_covariances=analysis.bootstrap_state_position_covariances,
+    )
+    np.savez_compressed(
+        paths["oob_state_scenarios"],
+        time_s=analysis.bootstrap_state_times_s,
+        states=analysis.oob_state_scenarios,
+        position_covariances=analysis.oob_state_position_covariances,
+    )
     summary = {
         "selected_model": analysis.selected_model,
         "sign_convention": analysis.metrics["sign_convention"],
@@ -860,6 +998,11 @@ def write_problem3_outputs(
             "threshold": analysis.bootstrap.threshold,
             "origin_distance2": analysis.bootstrap.origin_distance2,
             "origin_in_region": analysis.bootstrap.origin_in_region,
+            "state_scenario_count": len(analysis.bootstrap_state_scenarios),
+            "oob_state_scenario_count": len(analysis.oob_state_scenarios),
+            "state_dimension": 6,
+            "state_scenario_file": paths["bootstrap_state_scenarios"].name,
+            "oob_state_scenario_file": paths["oob_state_scenarios"].name,
         },
         "drift": {
             "max_standardized_cusum": analysis.drift.max_standardized_cusum,
@@ -907,8 +1050,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overlap-ratio", type=float, default=0.8)
     parser.add_argument("--coarse-step", type=float, default=0.1)
     parser.add_argument("--bootstrap-coarse-step", type=float, default=0.5)
-    parser.add_argument("--bootstrap-samples", type=int, default=100)
-    parser.add_argument("--fusion-bootstrap-samples", type=int, default=20)
+    parser.add_argument("--bootstrap-samples", type=int, default=1000)
+    parser.add_argument("--fusion-bootstrap-samples", type=int)
+    parser.add_argument("--oob-samples", type=int, default=200)
     parser.add_argument("--block-length1", type=int)
     parser.add_argument("--block-length2", type=int)
     parser.add_argument("--seed", type=int, default=20260720)
@@ -939,6 +1083,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             bootstrap_samples=args.bootstrap_samples,
             bootstrap_coarse_step_s=args.bootstrap_coarse_step,
             fusion_bootstrap_samples=args.fusion_bootstrap_samples,
+            oob_samples=args.oob_samples,
             block_length1=args.block_length1,
             block_length2=args.block_length2,
             seed=args.seed,

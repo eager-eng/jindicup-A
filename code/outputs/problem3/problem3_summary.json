@@ -26,26 +26,31 @@
     "loss": 1.2716882405092667
   },
   "bootstrap": {
-    "valid_samples": 100,
+    "valid_samples": 1000,
     "block_length1": 11,
     "block_length2": 10,
     "bias_center_m": [
-      -0.10719318777366793,
-      -0.21795896177939997
+      -0.10710323654367107,
+      -0.2263314219967917
     ],
     "bias_covariance_m2": [
       [
-        0.03788269405754695,
-        -0.008843676655258153
+        0.035533084204431624,
+        -0.005444126096015859
       ],
       [
-        -0.008843676655258153,
-        0.08370119452170298
+        -0.005444126096015859,
+        0.07518758033957809
       ]
     ],
-    "threshold": 5.86873879578872,
-    "origin_distance2": 1.026529013334628,
-    "origin_in_region": true
+    "threshold": 6.01784523060462,
+    "origin_distance2": 1.1153029376620875,
+    "origin_in_region": true,
+    "state_scenario_count": 1000,
+    "oob_state_scenario_count": 200,
+    "state_dimension": 6,
+    "state_scenario_file": "bootstrap_state_scenarios.npz",
+    "oob_state_scenario_file": "bootstrap_state_scenarios_oob.npz"
   },
   "drift": {
     "max_standardized_cusum": 3.8126359241425445,
@@ -76,17 +81,23 @@
     "selected_model": "H0",
     "h2_drift_candidate": false,
     "sign_convention": "delta=t2-t1; tau2=t2-delta; corrected_position2=z2-b",
-    "bootstrap_requested": 100,
-    "bootstrap_valid": 100,
-    "fusion_bootstrap_used_max": 20,
+    "bootstrap_requested": 1000,
+    "bootstrap_valid": 1000,
+    "fusion_bootstrap_used": 1000,
+    "oob_bootstrap_requested": 200,
+    "oob_bootstrap_valid": 200,
     "alignment_rmse_m": 1.9673898227716051,
     "huber_downweight_fraction": 0.1111111111111111,
     "source_zone_counts": {
-      "dual_source_fusion": 3000,
-      "source_1_only": 450,
-      "source_2_only": 241
+      "双源融合区": 3000,
+      "方式1单源区": 449,
+      "方式2单源区": 238
     },
     "conditional_covariance_scope": "conditional_on_selected_delta_bias_q_R1_R2",
-    "total_covariance_scope": "mean_conditional_plus_bootstrap_between_estimate_covariance"
+    "total_covariance_scope": "mean_conditional_plus_bootstrap_between_estimate_covariance",
+    "trajectory_10hz_points": 3687,
+    "trajectory_start_s": 445.3168675361637,
+    "trajectory_end_s": 813.9168675361636,
+    "state_scenarios_all_finite": true
   }
 }

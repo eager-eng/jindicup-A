@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 from matplotlib import font_manager
 from scipy import sparse
-from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.stats import beta as beta_dist
 
@@ -116,46 +115,40 @@ def load_targets(source_dir: Path) -> dict[str, dict[str, tuple[float, float]]]:
     return result
 
 
-def load_problem3(problem3_dir: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _load_state_scenario_file(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    if not path.exists():
+        raise FileNotFoundError(f"缺少问题三完整状态场景文件: {path}")
+    with np.load(path, allow_pickle=False) as archive:
+        if "time_s" not in archive or "states" not in archive:
+            raise ValueError(f"状态场景文件缺少time_s或states数组: {path}")
+        time_s = np.asarray(archive["time_s"], dtype=np.float64)
+        states = np.asarray(archive["states"], dtype=np.float32)
+    if states.ndim != 3 or states.shape[1:] != (len(time_s), 6):
+        raise ValueError(f"状态场景维度错误，应为(场景数, 时刻数, 6): {states.shape}")
+    if not np.isfinite(states).all() or not np.isfinite(time_s).all():
+        raise ValueError(f"状态场景含非有限数值: {path}")
+    return time_s, states
+
+
+def load_problem3(problem3_dir: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     df = pd.read_csv(problem3_dir / "trajectory_10hz_total_covariance.csv")
     if len(df) < 2:
         raise ValueError("问题三轨迹行数不足")
     t = df.iloc[:, 0].to_numpy(float)
     state = df.iloc[:, 1:7].to_numpy(float)
-    # 总位置协方差位于问题三标准接口的第14—16列；若旧文件缺失则回退条件协方差。
-    if df.shape[1] >= 16:
-        cov = df.iloc[:, 13:16].to_numpy(float)
-    else:
-        cov = df.iloc[:, 7:10].to_numpy(float)
     dt = np.diff(t)
     if not np.allclose(dt, 0.1, atol=1e-7):
         raise ValueError("问题三输出不是严格10 Hz时间轴")
-    return t, state, cov
-
-
-def generate_scenarios(state: np.ndarray, cov: np.ndarray, r: int, seed: int) -> np.ndarray:
-    """由问题三总协方差生成时间相关、状态一致的全轨迹场景。"""
-    rng = np.random.default_rng(seed)
-    n = len(state)
-    white = rng.standard_normal((r, n, 2)).astype(np.float32)
-    smooth = gaussian_filter1d(white, sigma=16.0, axis=1, mode="reflect")
-    scale = np.std(smooth, axis=1, keepdims=True)
-    smooth /= np.maximum(scale, 1e-6)
-    # 每时刻使用总协方差的二维 Cholesky 映射。
-    err = np.empty_like(smooth)
-    for k in range(n):
-        xx, xy, yy = cov[k]
-        mat = np.array([[max(xx, 1e-8), xy], [xy, max(yy, 1e-8)]], float)
-        eig, vec = np.linalg.eigh((mat + mat.T) / 2)
-        root = vec @ np.diag(np.sqrt(np.maximum(eig, 1e-8))) @ vec.T
-        err[:, k, :] = smooth[:, k, :] @ root.T
-    vel_err = np.gradient(err, 0.1, axis=1, edge_order=2)
-    acc_err = np.gradient(vel_err, 0.1, axis=1, edge_order=2)
-    out = np.empty((r, n, 6), np.float32)
-    out[:, :, 0:2] = state[None, :, 0:2] + err
-    out[:, :, 2:4] = state[None, :, 2:4] + vel_err
-    out[:, :, 4:6] = state[None, :, 4:6] + acc_err
-    return out
+    scenario_time, scenarios = _load_state_scenario_file(problem3_dir / "bootstrap_state_scenarios.npz")
+    oob_time, oob_scenarios = _load_state_scenario_file(problem3_dir / "bootstrap_state_scenarios_oob.npz")
+    if (
+        len(t) != len(scenario_time)
+        or len(t) != len(oob_time)
+        or not np.allclose(t, scenario_time, rtol=0.0, atol=1e-8)
+        or not np.allclose(t, oob_time, rtol=0.0, atol=1e-8)
+    ):
+        raise ValueError("问题三名义轨迹、Bootstrap场景与袋外场景的时间轴不一致")
+    return t, state, scenarios, oob_scenarios
 
 
 def hermite_dense(states: np.ndarray, sub: int = 5) -> np.ndarray:
@@ -463,6 +456,55 @@ def validate_plan(selected: Sequence[Candidate], angle_edges_set: set[tuple[int,
     return pd.DataFrame(checks,columns=["约束检查项","是否通过","检查值"])
 
 
+def replay_plan(
+    selected: Sequence[Candidate],
+    dense_states: np.ndarray,
+    *,
+    dense_step: float,
+    beta: float,
+) -> dict[str, float | int]:
+    """在一组完全独立的全状态场景上回放既定计划，不重新筛选或优化。"""
+    total = len(dense_states)
+    if total == 0:
+        return {"场景数": 0, "联合通过数": 0, "经验联合通过率": float("nan"), "联合可靠性单侧下限": float("nan")}
+    sub = round(0.1 / dense_step)
+    joint = np.ones(total, dtype=bool)
+    for candidate in selected:
+        limits = PARAMS[candidate.kind]
+        window = dense_states[:, candidate.start_idx * sub:candidate.end_idx * sub + 1]
+        distance = np.hypot(window[:, :, 0] - candidate.target_x, window[:, :, 1] - candidate.target_y)
+        speed = np.linalg.norm(window[:, :, 2:4], axis=2)
+        acceleration = np.linalg.norm(window[:, :, 4:6], axis=2)
+        joint &= (
+            (distance >= limits["dmin"])
+            & (distance <= limits["dmax"])
+            & (speed <= limits["vmax"])
+            & (acceleration <= limits["amax"])
+        ).all(axis=1)
+    photo_groups: dict[str, list[Candidate]] = {}
+    for candidate in selected:
+        if candidate.kind == "P":
+            photo_groups.setdefault(candidate.target, []).append(candidate)
+    for group in photo_groups.values():
+        for left_index, left in enumerate(group):
+            left_position = dense_states[:, left.end_idx * sub, 0:2]
+            left_angle = np.arctan2(left.target_y - left_position[:, 1], left.target_x - left_position[:, 0])
+            for right in group[left_index + 1:]:
+                right_position = dense_states[:, right.end_idx * sub, 0:2]
+                right_angle = np.arctan2(right.target_y - right_position[:, 1], right.target_x - right_position[:, 0])
+                angle_difference = np.abs(
+                    np.arctan2(np.sin(left_angle - right_angle), np.cos(left_angle - right_angle))
+                )
+                joint &= angle_difference >= np.pi / 3
+    passed = int(joint.sum())
+    return {
+        "场景数": total,
+        "联合通过数": passed,
+        "经验联合通过率": passed / total,
+        "联合可靠性单侧下限": cp_lower(passed, total, beta),
+    }
+
+
 def plan_frame(selected: Sequence[Candidate]) -> pd.DataFrame:
     rows=[]
     for seq,c in enumerate(sorted(selected,key=lambda z:(z.start_s,z.end_s)),1):
@@ -518,17 +560,24 @@ def main() -> int:
     log=setup_logging(a.output_dir)
     if a.bootstrap_samples < 59: raise ValueError("bootstrap-samples必须不小于59")
     if not math.isclose(a.dense_step,0.02,abs_tol=1e-12): log.warning("当前实现要求0.02秒密化，已按参数运行")
-    targets=load_targets(a.source_dir); t,state,cov=load_problem3(a.problem3_dir)
-    log.info("读取目标：射击%d个，拍照%d个；轨迹%d点",len(targets['S']),len(targets['P']),len(t))
+    targets=load_targets(a.source_dir); t,state,all_scenarios,oob_scenarios=load_problem3(a.problem3_dir)
+    if a.bootstrap_samples > len(all_scenarios):
+        raise ValueError(f"问题四要求{a.bootstrap_samples}个场景，但问题三仅保存{len(all_scenarios)}个")
+    if a.oob_samples > len(oob_scenarios):
+        raise ValueError(f"问题四要求{a.oob_samples}个袋外场景，但问题三仅保存{len(oob_scenarios)}个")
+    log.info(
+        "读取目标：射击%d个，拍照%d个；轨迹%d点；问题三主场景%d个、独立袋外场景%d个",
+        len(targets['S']), len(targets['P']), len(t), len(all_scenarios), len(oob_scenarios),
+    )
     raw=nominal_candidates(t,state,targets,a.dense_step); log.info("名义物理预筛候选：%d",len(raw))
-    scenarios=generate_scenarios(state,cov,a.bootstrap_samples,a.seed)
-    dense=hermite_dense(scenarios,sub=round(.1/a.dense_step)); del scenarios
+    scenarios=all_scenarios[:a.bootstrap_samples]
+    dense=hermite_dense(scenarios,sub=round(.1/a.dense_step))
     accepted,audit=audit_candidates(raw,t,dense,a.beta,a.reliability,a.dense_step)
     audit.to_csv(a.output_dir/"候选任务可靠性审计.csv",index=False,encoding="utf-8-sig")
     log.info("CP可靠性筛选后候选：%d",len(accepted))
     cands=stratified_cap(accepted,a.max_candidates_per_target)
     log.info("分层候选压缩后：%d",len(cands))
-    cliques=time_cliques(cands); angle,angle_df=angle_edges(cands,a.bootstrap_samples,a.beta,a.reliability)
+    cliques=time_cliques(cands); angle,angle_df=angle_edges(cands,len(dense),a.beta,a.reliability)
     angle_df.to_csv(a.output_dir/"拍照角度可靠性审计.csv",index=False,encoding="utf-8-sig")
     pd.DataFrame({"最大团编号":range(1,len(cliques)+1),"候选任务编号集合":[json.dumps(x,ensure_ascii=False) for x in cliques],"团规模":[len(x) for x in cliques]}).to_csv(a.output_dir/"时间冲突最大团.csv",index=False,encoding="utf-8-sig")
     log.info("时间最大团%d个，稳健角度冲突边%d条",len(cliques),len(angle))
@@ -543,21 +592,30 @@ def main() -> int:
     ablation.to_csv(a.output_dir/"四级消融对照.csv",index=False,encoding="utf-8-sig")
     # 场景数敏感性：对已推荐任务用前缀场景重新计算联合通过率与CP下限。
     sens=[]
-    for rr in (200,500):
-        if rr>a.bootstrap_samples: continue
+    for rr in (200,500,1000):
+        if rr>len(all_scenarios): continue
+        dense_rr = dense[:rr] if rr <= len(dense) else hermite_dense(
+            all_scenarios[:rr], sub=round(.1/a.dense_step)
+        )
         vals=[]
         for c in selected:
-            p=PARAMS[c.kind]; sub=round(.1/a.dense_step); win=dense[:rr,c.start_idx*sub:c.end_idx*sub+1]
+            p=PARAMS[c.kind]; sub=round(.1/a.dense_step); win=dense_rr[:,c.start_idx*sub:c.end_idx*sub+1]
             d=np.hypot(win[:,:,0]-c.target_x,win[:,:,1]-c.target_y); v=np.linalg.norm(win[:,:,2:4],axis=2); ac=np.linalg.norm(win[:,:,4:6],axis=2)
             vals.append(((d>=p['dmin'])&(d<=p['dmax'])&(v<=p['vmax'])&(ac<=p['amax'])).all(axis=1))
         joint=np.logical_and.reduce(vals) if vals else np.ones(rr,bool); n=int(joint.sum())
         sens.append({"Bootstrap场景数":rr,"推荐计划联合通过数":n,"经验联合通过率":n/rr,"联合可靠性单侧下限":cp_lower(n,rr,a.beta)})
+        if dense_rr is not dense:
+            del dense_rr
     pd.DataFrame(sens).to_csv(a.output_dir/"场景数敏感性.csv",index=False,encoding="utf-8-sig")
+    oob_dense=hermite_dense(oob_scenarios[:a.oob_samples],sub=round(.1/a.dense_step))
+    oob_result=replay_plan(selected,oob_dense,dense_step=a.dense_step,beta=a.beta)
+    pd.DataFrame([oob_result]).to_csv(a.output_dir/"独立袋外计划回放.csv",index=False,encoding="utf-8-sig")
     save_figures(a.figures_dir,t,state,targets,selected,front,audit,ablation)
     summary={**meta,"名义候选数":len(raw),"可靠候选数":len(accepted),"压缩后候选数":len(cands),
              "时间最大团数":len(cliques),"稳健角度冲突边数":len(angle),"约束全部通过":bool(checks['是否通过'].all()),
-             "Bootstrap场景数":a.bootstrap_samples,"随机种子":a.seed,
-             "说明":"问题三未直接保存完整状态场景，故依据其总协方差接口重建时间相关全轨迹Bootstrap场景。"}
+             "Bootstrap场景数":a.bootstrap_samples,"问题三可用主场景数":len(all_scenarios),
+             "独立袋外场景数":a.oob_samples,"独立袋外回放":oob_result,"随机种子":a.seed,
+             "场景接口":"直接读取问题三逐次伪观测重估生成的六维完整KF-RTS状态场景；未由总协方差二次高斯重建。"}
     (a.output_dir/"summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding="utf-8")
     log.info("推荐计划：射击%d，拍照%d，覆盖%d，全部约束通过=%s",meta['射击任务数'],meta['拍照任务数'],meta['覆盖目标数'],summary['约束全部通过'])
     return 0
